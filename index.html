@@ -1,0 +1,438 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Zuiderwaard Airport planningsspel</title>
+<meta name="claude:search" content="Een planningsspel voor de vertrekfilters van een fictieve luchthaven. Je legt acht weken vooruit security lanes per vertrekfilter vast, stuurt bij op D-3 met time slots en speelt daarna de dag per kwartier met flow balancing, handmatig of met een automatische piloot. Na afloop vergelijkt het spel je plan met een puntforecast-plan en een robuust plan over 200 gesimuleerde dagen, en laat het zien wat er met de forecast gebeurt als de data niet voor interventies wordt gecorrigeerd. Serious game, simulatie, wachtrijen, robuuste optimalisatie, airport tycoon.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=B612+Mono:wght@400;700&family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{
+  /* Plan: geel bewegwijzeringsbord bovenaan, koele terminalvloer, witte panelen.
+     Bordletter (condensed) voor koppen, cockpit-mono voor alle cijfers. Eén kolom, fases onder elkaar gewisseld. */
+  --bg:#e9edf0; --panel:#ffffff; --ink:#121b25; --ink2:#55626f; --line:#d3d9df; --grid:#e8ecef;
+  --sign:#ffd400; --sign-ink:#121b25;
+  --fa:#257de0; --fb:#f47230; --fc:#00b894; --alt:#6a4ce2;
+  --good:#0aac23; --warn:#fbb315; --serious:#f18a59; --crit:#dc3c3d;
+  --f-display:'Barlow Condensed','Arial Narrow',sans-serif;
+  --f-body:'Barlow','Segoe UI',system-ui,sans-serif;
+  --f-num:'B612 Mono',ui-monospace,Menlo,monospace;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;
+  --bg:#0d141b; --panel:#17212b; --ink:#eef2f5; --ink2:#9aa7b3; --line:#2b3743; --grid:#222d38;
+  --fa:#338ced; --fb:#e76624; --fc:#00a888; --alt:#9887ef;}}
+:root[data-theme="dark"]{color-scheme:dark;
+  --bg:#0d141b; --panel:#17212b; --ink:#eef2f5; --ink2:#9aa7b3; --line:#2b3743; --grid:#222d38;
+  --fa:#338ced; --fb:#e76624; --fc:#00a888; --alt:#9887ef;}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:400 16px/1.5 var(--f-body)}
+h1,h2,h3{font-family:var(--f-display);font-weight:600;letter-spacing:.01em;text-wrap:balance;margin:0;line-height:1.1}
+h2{font-size:30px} h3{font-size:22px}
+p{margin:0;max-width:68ch}
+.num,td.n,th.n,.tile b{font-variant-numeric:tabular-nums}
+output{font-family:var(--f-num)}
+button,select,input{font:inherit;color:inherit}
+:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
+/* bord */
+.sign{background:var(--sign);color:var(--sign-ink);border-bottom:4px solid var(--sign-ink)}
+.sign-in{max-width:1180px;margin:0 auto;padding:18px 20px 16px;display:flex;flex-wrap:wrap;gap:16px 32px;align-items:flex-end;justify-content:space-between}
+.brand{display:flex;gap:14px;align-items:center}
+.pict{width:52px;height:52px;background:var(--sign-ink);border-radius:6px;display:grid;place-items:center;flex:none}
+.pict svg{width:34px;height:34px;fill:var(--sign)}
+.brand h1{font-size:40px;font-weight:700;text-transform:uppercase;letter-spacing:.02em}
+.brand p{font-weight:500;font-size:15px}
+.phases{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:8px}
+.phases button{display:flex;align-items:center;gap:8px;padding:5px 12px 5px 5px;border:2px solid var(--sign-ink);border-radius:6px;font-family:var(--f-display);font-weight:600;font-size:18px;line-height:1;background:transparent;color:var(--sign-ink);cursor:pointer;text-align:left}
+.phases button:disabled{opacity:.45;cursor:default}
+.phases b{font-family:var(--f-num);font-size:14px;width:26px;height:26px;display:grid;place-items:center;background:var(--sign-ink);color:var(--sign);border-radius:3px}
+.phases small{display:block;font:500 12px/1.1 var(--f-body);opacity:.8}
+.phases button[aria-current]{background:var(--sign-ink);color:var(--sign);opacity:1}
+.phases button[aria-current] b{background:var(--sign);color:var(--sign-ink)}
+
+main{max-width:1180px;margin:0 auto;padding:20px 20px 56px;display:grid;gap:18px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:18px 20px}
+.lead{display:grid;gap:8px}
+.lead p{color:var(--ink2)} .lead p strong{color:var(--ink);font-weight:600}
+.note{font-size:13px;color:var(--ink2)}
+.row{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center}
+.btn{border:2px solid var(--ink);background:var(--ink);color:var(--panel);border-radius:6px;padding:9px 16px;font-family:var(--f-display);font-weight:600;font-size:19px;letter-spacing:.02em;cursor:pointer;line-height:1.1}
+.btn:hover{filter:brightness(1.25)}
+.btn.ghost{background:transparent;color:var(--ink)}
+.btn.ghost:hover{background:var(--grid);filter:none}
+.btn.sm{font-size:16px;padding:6px 11px}
+.btn:disabled{opacity:.4;cursor:not-allowed;filter:none}
+.go{background:var(--sign);color:var(--sign-ink);border-color:var(--sign-ink)}
+.seg{display:inline-flex;border:2px solid var(--ink);border-radius:6px;overflow:hidden}
+.seg label{position:relative;cursor:pointer}
+.seg input{position:absolute;opacity:0;inset:0;cursor:pointer}
+.seg span{display:block;padding:6px 12px;font-family:var(--f-num);font-size:14px;border-left:2px solid var(--ink)}
+.seg label:first-child span{border-left:0}
+.seg input:checked+span{background:var(--ink);color:var(--panel)}
+.seg input:focus-visible+span{outline:3px solid var(--ink);outline-offset:-5px;outline-style:dotted}
+.field{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--ink2)}
+.field input,.field select,select{background:var(--panel);border:2px solid var(--line);border-radius:6px;padding:6px 8px;color:var(--ink)}
+.field input{width:130px;font-family:var(--f-num)}
+
+/* tegels */
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.tile{border:1px solid var(--line);border-radius:6px;padding:10px 12px;background:var(--panel)}
+.tile span{display:block;font-size:13px;color:var(--ink2)}
+.tile b{font:600 24px/1.2 var(--f-body)}
+.tile small{display:block;font-size:12px;color:var(--ink2)}
+
+/* planrijen */
+.legend{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:13px;color:var(--ink2);align-items:center}
+.legend i{display:inline-block;vertical-align:middle;margin-right:6px}
+.lg-line{width:20px;height:0;border-top:2px solid var(--ink2)}
+.lg-dash{width:20px;height:0;border-top:2px dashed var(--ink2)}
+.lg-cap{width:20px;height:0;border-top:2px solid var(--ink)}
+.lg-band{width:20px;height:10px;background:var(--ink2);opacity:.25;border-radius:2px}
+.lg-bar{width:8px;height:12px;background:var(--ink2);border-radius:2px 2px 0 0}
+.lg-dot{width:9px;height:9px;border-radius:50%;background:var(--ink2)}
+.frows{display:grid;gap:22px}
+.frow{display:grid;gap:4px;min-width:0}
+.frow-h{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline}
+.sw{width:12px;height:12px;border-radius:3px;align-self:center;flex:none}
+.meta{font-size:13px;color:var(--ink2)}
+svg.chart{display:block;width:100%;overflow:visible}
+svg text{font-family:var(--f-body);font-size:11.5px;font-variant-numeric:tabular-nums;fill:var(--ink2)}
+svg .grid{stroke:var(--grid);stroke-width:1}
+svg .axis{stroke:var(--line);stroke-width:1}
+svg .cap{fill:none;stroke:var(--ink);stroke-width:2;stroke-linejoin:round}
+svg .cap0{fill:none;stroke:var(--ink2);stroke-width:1.5;stroke-dasharray:4 3}
+svg .xh{stroke:var(--ink2);stroke-width:1;stroke-dasharray:2 2}
+svg .now{stroke:var(--ink);stroke-width:1.5}
+svg .lbl{fill:var(--ink);font-family:var(--f-body);font-size:12px;font-weight:500}
+.steps{display:grid;grid-template-columns:repeat(9,minmax(0,1fr));padding:0 8px 0 38px}
+.step{display:flex;flex-direction:column;align-items:center;gap:2px;border-left:1px dashed var(--line)}
+.step:last-child{border-right:1px dashed var(--line)}
+.sb{width:min(100%,44px);height:26px;border:1px solid var(--line);background:var(--bg);border-radius:4px;cursor:pointer;font:700 16px/1 var(--f-num);padding:0}
+.sb:hover{border-color:var(--ink)}
+.step output{font-size:17px;font-weight:700;line-height:1.2;text-align:center}
+.step output small{display:block;font-size:10px;font-weight:400;color:var(--ink2);min-height:12px}
+.plan-foot{display:flex;flex-wrap:wrap;gap:14px;align-items:flex-end;justify-content:space-between}
+.plan-foot .tiles{flex:1 1 520px}
+
+/* dag */
+.board{display:flex;flex-wrap:wrap;gap:14px 24px;align-items:center;justify-content:space-between}
+.flap{display:flex;gap:4px}
+.flap span{background:#121b25;color:#ffd400;font:700 34px/1 var(--f-num);padding:9px 7px;border-radius:4px;min-width:34px;text-align:center;position:relative}
+.flap span::after{content:"";position:absolute;left:0;right:0;top:50%;border-top:1px solid rgba(0,0,0,.55)}
+.flap span.c{background:transparent;color:var(--ink);min-width:0;padding:9px 0}
+.flap span.c::after{display:none}
+.prog{height:6px;background:var(--grid);border-radius:3px;overflow:hidden;margin-top:8px}
+.prog i{display:block;height:100%;background:var(--ink);width:0}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px}
+.card{display:grid;gap:10px;align-content:start;min-width:0;border-top-width:5px}
+.card-h{display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap}
+.pill{font-size:13px;font-weight:600;padding:2px 9px;border-radius:99px;border:2px solid;display:inline-flex;gap:6px;align-items:center;white-space:nowrap}
+.pill.good{border-color:var(--good)} .pill.warn{border-color:var(--warn)} .pill.serious{border-color:var(--serious)} .pill.crit{border-color:var(--crit);background:var(--crit);color:#fff}
+.pill.good i{color:var(--good)} .pill.warn i{color:var(--warn)} .pill.serious i{color:var(--serious)}
+.pill i{font-style:normal;font-size:11px}
+.big{display:flex;gap:18px;align-items:baseline;flex-wrap:wrap}
+.big .w{font:500 15px var(--f-body);color:var(--ink2)} .big .w b{font:700 40px/1 var(--f-num);color:var(--ink);margin-right:6px}
+.big .s{font-size:13px;color:var(--ink2)} .big .s b{font:600 16px var(--f-body);font-variant-numeric:tabular-nums;color:var(--ink)}
+.lanes{display:flex;gap:3px;flex-wrap:wrap;align-items:center;font-size:13px;color:var(--ink2)}
+.lane{width:11px;height:22px;border:2px solid var(--line);border-radius:3px}
+.lane.on{background:var(--ink);border-color:var(--ink)}
+.lane.adhoc{background:var(--sign);border-color:var(--ink)}
+.lane.out{border-color:var(--crit);background:repeating-linear-gradient(45deg,transparent 0 3px,var(--crit) 3px 5px)}
+canvas.queue{width:100%;height:38px;display:block;border-bottom:2px solid var(--line)}
+.ctl{display:grid;gap:8px;border-top:1px solid var(--line);padding-top:10px}
+.ctl .row{gap:8px}
+.ctl label.t{font-size:13px;color:var(--ink2);min-width:74px}
+.two{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:14px}
+@media (max-width:860px){.two{grid-template-columns:1fr}}
+.log{list-style:none;margin:0;padding:0;display:grid;gap:8px;max-height:260px;overflow:auto}
+.log li{display:grid;grid-template-columns:auto 1fr;gap:10px;font-size:14px;border-left:4px solid var(--line);padding-left:10px}
+.log li.weer{border-color:var(--fa)} .log li.gate{border-color:var(--sign)} .log li.storing{border-color:var(--crit)}
+.log time{font-family:var(--f-num);font-size:13px;color:var(--ink2)}
+.banner{background:var(--sign);color:var(--sign-ink);border:2px solid var(--sign-ink);border-radius:6px;padding:8px 12px;font-weight:500}
+
+/* tabellen */
+.tw{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{padding:7px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:baseline}
+th{font-weight:600;font-size:12.5px;color:var(--ink2)}
+td.n,th.n{text-align:right;white-space:nowrap}
+tr.me td{background:color-mix(in srgb,var(--sign) 22%,transparent);font-weight:600}
+.insight{border-left:4px solid var(--sign);padding:2px 0 2px 12px;font-weight:500}
+details summary{cursor:pointer;font-weight:600}
+details ul{margin:8px 0 0;padding-left:20px;color:var(--ink2);font-size:14px;display:grid;gap:4px;max-width:80ch}
+.box{border:1px solid var(--line);border-radius:6px;padding:14px 16px;display:grid;gap:10px;align-content:start;min-width:0}
+.advice{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px}
+.sched{list-style:none;margin:0;padding:0;display:grid;gap:6px;font-size:14px}
+.sched li{border-left:4px solid var(--line);padding-left:10px}
+.sched b{font-weight:600}
+.pilot{display:inline-flex;gap:8px;align-items:center;font-weight:600;border:2px solid var(--ink);border-radius:6px;padding:6px 12px;cursor:pointer}
+.pilot:has(input:checked){background:var(--ink);color:var(--panel)}
+.auto-line{font-size:13px;color:var(--ink2);min-height:20px}
+.auto-line b{color:var(--ink);font-weight:600}
+.sys{margin:0;padding-left:22px;display:grid;gap:8px;max-width:80ch}
+tr.best td{background:color-mix(in srgb,var(--sign) 22%,transparent);font-weight:600}
+#tip{position:fixed;z-index:10;background:var(--ink);color:var(--panel);font-size:12.5px;line-height:1.4;padding:7px 9px;border-radius:5px;pointer-events:none;max-width:260px}
+#tip b{font-weight:600;font-variant-numeric:tabular-nums}
+</style>
+</head>
+<body>
+<header class="sign">
+  <div class="sign-in">
+    <div class="brand">
+      <div class="pict" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M21 16v-2l-8-5V3.5a1.5 1.5 0 0 0-3 0V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5z"/></svg></div>
+      <div>
+        <h1>Zuiderwaard Airport</h1>
+        <p>Security plannen onder onzekerheid · prototype, fictieve luchthaven</p>
+      </div>
+    </div>
+    <ol class="phases" id="phases" aria-label="Fases van het spel">
+      <li><button type="button" data-ph="plan"><b>1</b><span>Plan<small>8 weken vooruit</small></span></button></li>
+      <li><button type="button" data-ph="d3"><b>2</b><span>Bijsturen<small>3 dagen vooruit</small></span></button></li>
+      <li><button type="button" data-ph="day"><b>3</b><span>Operatie<small>de dag zelf</small></span></button></li>
+      <li><button type="button" data-ph="eval"><b>4</b><span>Evaluatie<small>200 dagen</small></span></button></li>
+      <li><button type="button" data-ph="learn"><b>5</b><span>Leren<small>data en interventies</small></span></button></li>
+    </ol>
+  </div>
+</header>
+
+<main>
+  <!-- 1 PLAN -->
+  <section id="ph-plan" class="panel" style="display:grid;gap:18px">
+    <div class="lead">
+      <h2>Over acht weken is het zover. Hoeveel security lanes zet je open?</h2>
+      <p>Leg per vertrekfilter en per blok van twee uur vast hoeveel security lanes bemand zijn. Een security lane verwerkt <strong id="t-cap">40</strong> passagiers per kwartier en kost <strong id="t-lane">€ 360</strong> per blok. De lijn is de forecast, de band laat zien waar de dag in 8 van de 10 gevallen binnen valt. Wachten boven de norm van 10 minuten kost geld.</p>
+    </div>
+    <div class="row">
+      <span class="note">Begin met:</span>
+      <button class="btn ghost sm" type="button" id="pre-point">Puntforecast</button>
+      <button class="btn ghost sm" type="button" id="pre-p85">Percentiel P85</button>
+      <button class="btn ghost sm" type="button" id="pre-robust">Robuust (CVaR)</button>
+      <button class="btn ghost sm" type="button" id="pre-empty">Leeg</button>
+    </div>
+    <p class="insight" id="method-note"></p>
+    <div class="legend" aria-hidden="true">
+      <span><i class="lg-line"></i>forecast (verwachting)</span>
+      <span><i class="lg-band"></i>band P10 tot P90</span>
+      <span><i class="lg-cap"></i>capaciteit van je plan</span>
+      <span>eenheid: passagiers per kwartier</span>
+    </div>
+    <div class="frows" id="plan-rows"></div>
+    <div class="plan-foot">
+      <div class="tiles" id="plan-tiles"></div>
+      <div class="row">
+        <label class="field">Dagcode<input id="seed" type="number" min="1" max="999999" inputmode="numeric"></label>
+        <button class="btn go" type="button" id="to-d3">Leg plan vast</button>
+      </div>
+    </div>
+    <p class="note">Dezelfde dagcode geeft iedereen dezelfde dag. Handig om in een workshop plannen te vergelijken.</p>
+  </section>
+
+  <!-- 2 D-3 -->
+  <section id="ph-d3" class="panel" style="display:grid;gap:18px" hidden>
+    <div class="lead">
+      <h2>Nog drie dagen. Je weet meer, maar bijsturen is duurder.</h2>
+      <p>De boekingen zijn binnen en er is een weerbericht. Je plan staat vast: security lanes erbij kan nog, tegen <strong id="t-d3">€ 540</strong> per blok. Je kunt ook time slots aanbieden. Passagiers met een slot komen op een afgesproken tijdstip, bij voorkeur waar je plan nog ruimte heeft.</p>
+    </div>
+    <div class="tiles" id="d3-tiles"></div>
+    <div class="row">
+      <span class="note" id="slots-lbl">Time slots voor</span>
+      <div class="seg" role="radiogroup" aria-labelledby="slots-lbl" id="slots-seg">
+        <label><input type="radio" name="slots" id="slots-0" value="0" checked><span>0%</span></label>
+        <label><input type="radio" name="slots" id="slots-10" value="0.1"><span>10%</span></label>
+        <label><input type="radio" name="slots" id="slots-20" value="0.2"><span>20%</span></label>
+        <label><input type="radio" name="slots" id="slots-30" value="0.3"><span>30%</span></label>
+      </div>
+      <span class="note">van de passagiers</span>
+    </div>
+    <div class="legend" aria-hidden="true">
+      <span><i class="lg-line"></i>forecast op D-3</span>
+      <span><i class="lg-band"></i>band P10 tot P90</span>
+      <span><i class="lg-dash"></i>plan van 8 weken geleden</span>
+      <span><i class="lg-cap"></i>capaciteit nu</span>
+    </div>
+    <div class="frows" id="d3-rows"></div>
+    <div class="advice">
+      <div class="box">
+        <h3>Advies time slots</h3>
+        <p class="note">Het systeem rekent elke optie door op 100 mogelijke versies van deze dag, met je huidige plan en de automatische piloot voor flow balancing.</p>
+        <div class="tw"><table id="slot-advice"></table></div>
+        <div class="row"><button class="btn ghost sm" type="button" id="slot-apply">Neem advies over</button><span class="note" id="slot-advice-note"></span></div>
+        <p class="note">Toewijzing: per kwartier vergelijkt het systeem de forecast met de geplande capaciteit. Passagiers uit kwartieren boven <span id="t-fill">92</span>% krijgen een slot in een kwartier met ruimte, liefst eerder en hooguit een kwartier later.</p>
+      </div>
+      <div class="box">
+        <h3>Gepland omleidschema</h3>
+        <p class="note">Waar de forecast boven de capaciteit uitkomt, plant het systeem vooraf flow balancing naar het vertrekfilter met de meeste ruimte. De automatische piloot voert dit schema op de dag uit.</p>
+        <ul class="sched" id="sched-list"></ul>
+      </div>
+    </div>
+    <div class="plan-foot">
+      <div class="tiles" id="d3-cost"></div>
+      <div class="row">
+        <button class="btn ghost" type="button" id="back-plan">Terug naar het plan</button>
+        <button class="btn go" type="button" id="to-day">Start de dag</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3 DAG -->
+  <section id="ph-day" style="display:grid;gap:14px" hidden>
+    <div class="panel">
+      <div class="board">
+        <div>
+          <div class="flap" id="flap" aria-label="Kloktijd"><span>0</span><span>4</span><span class="c">:</span><span>0</span><span>0</span></div>
+          <div class="prog" aria-hidden="true"><i id="prog"></i></div>
+        </div>
+        <div class="row">
+          <button class="btn go" type="button" id="play">Start</button>
+          <button class="btn ghost" type="button" id="stepb">Eén kwartier</button>
+          <div class="seg" role="radiogroup" aria-label="Snelheid">
+            <label><input type="radio" name="speed" id="sp-1" value="1" checked><span>1×</span></label>
+            <label><input type="radio" name="speed" id="sp-2" value="2"><span>2×</span></label>
+            <label><input type="radio" name="speed" id="sp-4" value="4"><span>4×</span></label>
+          </div>
+          <label class="note"><input type="checkbox" id="pause-ev" checked> Pauzeer bij een melding</label>
+          <label class="pilot"><input type="checkbox" id="pilot"> Automatische piloot</label>
+        </div>
+        <div class="tiles" id="day-tiles" style="flex:1 1 420px"></div>
+      </div>
+    </div>
+    <div class="banner" id="day-banner">De dag begint om 04:00. Druk op Start. Per vertrekfilter kun je passagiers omleiden en ad hoc security lanes openen, of je zet de automatische piloot aan.</div>
+    <div class="legend" aria-hidden="true">
+      <span><i class="lg-bar"></i>werkelijke instroom per kwartier</span>
+      <span><i class="lg-dash"></i>forecast op D-3</span>
+      <span><i class="lg-cap"></i>capaciteit</span>
+      <span><i class="lg-dot"></i>1 stip in de rij is 25 passagiers</span>
+    </div>
+    <div class="cards" id="cards"></div>
+    <div class="two">
+      <div class="panel" style="display:grid;gap:8px">
+        <h3>Wachttijd per vertrekfilter</h3>
+        <div class="legend" id="wait-legend"></div>
+        <svg class="chart" id="wait-svg" role="img" aria-label="Wachttijd in minuten per vertrekfilter over de dag"></svg>
+      </div>
+      <div class="panel" style="display:grid;gap:10px;align-content:start">
+        <h3>Meldingen</h3>
+        <ul class="log" id="log"><li><time>04:00</time><span>Nog geen meldingen.</span></li></ul>
+      </div>
+    </div>
+    <details class="panel">
+      <summary>Zo werkt de automatische piloot</summary>
+      <ul id="pilot-rules"></ul>
+    </details>
+  </section>
+
+  <!-- 4 EVALUATIE -->
+  <section id="ph-eval" style="display:grid;gap:14px" hidden>
+    <div class="panel" style="display:grid;gap:14px">
+      <div class="lead">
+        <h2>Zo liep jouw dag</h2>
+        <p id="day-story"></p>
+      </div>
+      <div class="tiles" id="res-tiles"></div>
+      <h3>Dezelfde dag, andere keuzes</h3>
+      <div class="tw"><table id="cf-table"></table></div>
+      <div class="row">
+        <button class="btn" type="button" id="replay">Speel deze dag opnieuw</button>
+        <button class="btn ghost" type="button" id="newday">Nieuwe dag, zelfde plan</button>
+        <button class="btn ghost" type="button" id="replan">Plan aanpassen</button>
+        <button class="btn ghost" type="button" id="to-learn">Wat leert de forecast hiervan?</button>
+      </div>
+    </div>
+    <div class="panel" style="display:grid;gap:14px">
+      <div class="lead">
+        <h2>Eén dag zegt weinig. Hier zijn er 200.</h2>
+        <p>Elke stip is een gesimuleerde dag met hetzelfde plan. Er speelt niemand mee: flow balancing staat uit of loopt op de automatische piloot. Zo zie je wat een plan kost als het meezit en als het tegenzit. De as is logaritmisch, zodat ook de dure dagen in beeld blijven.</p>
+      </div>
+      <div class="row">
+        <span class="note" id="fb-lbl">Flow balancing</span>
+        <div class="seg" role="radiogroup" aria-labelledby="fb-lbl">
+          <label><input type="radio" name="evfb" id="evfb-0" value="0"><span>uit</span></label>
+          <label><input type="radio" name="evfb" id="evfb-1" value="1" checked><span>automatische piloot</span></label>
+        </div>
+        <span class="note" id="evs-lbl">Time slots</span>
+        <div class="seg" role="radiogroup" aria-labelledby="evs-lbl">
+          <label><input type="radio" name="evslots" id="evs-0" value="0" checked><span>0%</span></label>
+          <label><input type="radio" name="evslots" id="evs-10" value="0.1"><span>10%</span></label>
+          <label><input type="radio" name="evslots" id="evs-20" value="0.2"><span>20%</span></label>
+          <label><input type="radio" name="evslots" id="evs-30" value="0.3"><span>30%</span></label>
+        </div>
+      </div>
+      <div class="legend" aria-hidden="true">
+        <span><i class="lg-dot"></i>één dag</span>
+        <span><i class="lg-cap"></i>gemiddelde</span>
+        <span><i class="lg-band"></i>P10 tot P90</span>
+        <span>totale dagkosten</span>
+      </div>
+      <svg class="chart" id="strip-svg" role="img" aria-label="Verdeling van de dagkosten per plan over 200 gesimuleerde dagen"></svg>
+      <div class="tw"><table id="mc-table"></table></div>
+      <p class="insight" id="mc-insight">Bezig met doorrekenen.</p>
+    </div>
+    <div class="panel" style="display:grid;gap:14px">
+      <div class="lead">
+        <h2>Hoeveel buffer is genoeg?</h2>
+        <p>Plan je op de verwachting, dan ben je op de helft van de dagen te krap. Plan je op een hoog percentiel, dan betaal je voor security lanes die meestal leeg staan. De grafiek toont de gemiddelde dagkosten als je het plan op een steeds hoger percentiel van de vraag afstemt.</p>
+      </div>
+      <div class="legend" id="curve-legend"></div>
+      <svg class="chart" id="curve-svg" role="img" aria-label="Gemiddelde dagkosten per planpercentiel, met en zonder flow balancing"></svg>
+      <p class="insight" id="curve-insight">Bezig met doorrekenen.</p>
+    </div>
+  </section>
+
+  <!-- 5 LEREN -->
+  <section id="ph-learn" style="display:grid;gap:14px" hidden>
+    <div class="panel" style="display:grid;gap:14px">
+      <div class="lead">
+        <h2>Wat leert de forecast van een dag met interventies?</h2>
+        <p>Flow balancing verplaatst passagiers. De tellingen per vertrekfilter laten daarna iets anders zien dan de vraag die er was. Hier draait de cyclus van forecast, plan, operatie en data zeven periodes van 60 dagen, twee keer: één keer leert de forecast van de tellingen, één keer van data waarin de omgeleide passagiers zijn teruggeteld naar het vertrekfilter van herkomst.</p>
+        <p>Vertrekfilter 1 is in de ochtendpiek structureel te klein, dus daar wordt elke dag omgeleid. In beide gevallen zijn de dagen, het planproces en de automatische piloot gelijk. Alleen de data waar de forecast van leert verschilt.</p>
+      </div>
+      <div class="tw"><table id="learn-table"></table></div>
+      <p class="insight" id="learn-insight">Bezig met doorrekenen.</p>
+    </div>
+    <div class="panel" style="display:grid;gap:12px">
+      <h3>De forecast schuift weg van de vraag</h3>
+      <div class="legend" aria-hidden="true">
+        <span><i class="lg-cap"></i>natuurlijke vraag (zonder omleiden)</span>
+        <span><i class="lg-line" style="border-color:var(--alt)"></i>forecast die van tellingen leert</span>
+        <span><i class="lg-dash"></i>maximale capaciteit</span>
+        <span>passagiers per kwartier, gemiddelde van periode 2 tot 7</span>
+      </div>
+      <div class="cards" id="learn-charts"></div>
+    </div>
+    <div class="panel" style="display:grid;gap:12px">
+      <h3>Wachtkosten per dag, periode voor periode</h3>
+      <div class="legend" aria-hidden="true">
+        <span><i class="lg-cap"></i>forecast op gecorrigeerde data</span>
+        <span><i class="lg-line" style="border-color:var(--alt)"></i>forecast op tellingen</span>
+        <span>periode 1 start in beide gevallen met de juiste forecast</span>
+      </div>
+      <svg class="chart" id="learn-svg" role="img" aria-label="Wachtkosten per dag per periode, forecast op tellingen tegenover forecast op gecorrigeerde data"></svg>
+    </div>
+    <div class="panel" style="display:grid;gap:10px">
+      <h3>Wat een systeem daarvoor nodig heeft</h3>
+      <ol class="sys">
+        <li><strong>Interventielog.</strong> Elke ingreep wordt vastgelegd: tijdstip, van welk vertrekfilter naar welk, en hoeveel passagiers. Voor time slots: het oorspronkelijke en het toegewezen tijdstip.</li>
+        <li><strong>Natuurlijke vraag reconstrueren.</strong> Met het log tel je passagiers terug naar de plek en het moment waar ze zonder ingreep waren gekomen. Daar leert de forecast van.</li>
+        <li><strong>Lanes en interventies samen plannen.</strong> Het plan rekent met het omleidschema en de time slots die het systeem gaat inzetten, in plaats van per vertrekfilter los.</li>
+        <li><strong>Evalueren tegen de juiste maat.</strong> De forecast vergelijk je met de natuurlijke vraag, het geheel met wachttijd en kosten. Een simulatie zoals deze laat zien wat er zonder ingreep was gebeurd.</li>
+      </ol>
+      <p class="note">In deze cyclus zit alleen flow balancing. Time slots doen hetzelfde in de tijd: ze verschuiven het aankomstmoment, en een show-up-profiel dat van die tellingen leert schuift mee.</p>
+      <div class="row"><button class="btn" type="button" id="learn-back">Terug naar het plan</button></div>
+    </div>
+  </section>
+
+  <details class="panel">
+    <summary>Rekenregels en aannames</summary>
+    <ul id="rules"></ul>
+  </details>
+</main>
+<div id="tip" hidden></div>
+<script src="sim.js"></script>
+<script src="game.js"></script>
+</body>
+</html>
